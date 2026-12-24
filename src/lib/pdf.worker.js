@@ -1,4 +1,4 @@
-import { mergePdfs, extractPages, organizePdf, watermarkPdf, parsePages, loadPdf } from './pdf-core';
+import { mergePdfs, extractPages, organizePdf, watermarkPdf, parsePages, loadPdf, buildImagePdf } from './pdf-core';
 import { zipSync } from 'fflate';
 
 self.onmessage = async ({ data }) => {
@@ -8,6 +8,7 @@ self.onmessage = async ({ data }) => {
     let bytes, mime = 'application/pdf';
     progress(5);
     if (action === 'merge') bytes = await mergePdfs(inputs, progress);
+    else if (action === 'images-to-pdf') bytes = await buildImagePdf(inputs, options, progress);
     else if (action === 'organize') bytes = await organizePdf(inputs[0], options.order);
     else if (action === 'watermark') bytes = await watermarkPdf(inputs[0], options, data.fontBytes, data.imageBytes);
     else if (action === 'watermark-preview') bytes = await watermarkPdf(inputs[0], options, data.fontBytes, data.imageBytes, options.previewIndex);

@@ -1,7 +1,34 @@
-import { PDFDocument, degrees, rgb } from 'pdf-lib';
+import { PDFDocument, PageSizes, degrees, rgb } from 'pdf-lib';
 
 export const MAX_FILE_SIZE = 100 * 1024 * 1024;
 export const MAX_TOTAL_SIZE = 200 * 1024 * 1024;
+
+export function imageLayout(width, height, { paper, margin }) {
+  const inset = margin * 72 / 25.4;
+  // Use 96 screen pixels per inch for pages sized to the image.
+  const landscape = paper === 'landscape' || (paper === 'auto' && width > height);
+  const [pageWidth, pageHeight] = paper === 'image'
+    ? [width * .75 + 2 * inset, height * .75 + 2 * inset]
+    : landscape ? [...PageSizes.A4].reverse() : PageSizes.A4;
+  const scale = Math.min((pageWidth - 2 * inset) / width, (pageHeight - 2 * inset) / height);
+  return {
+    pageWidth, pageHeight, width: width * scale, height: height * scale,
+    x: (pageWidth - width * scale) / 2, y: (pageHeight - height * scale) / 2,
+  };
+}
+
+export async function buildImagePdf(inputs, options, progress) {
+  const pdf = await PDFDocument.create();
+  for (const [i, blob] of inputs.entries()) {
+    const data = await blob.arrayBuffer();
+    const image = blob.type === 'image/jpeg' ? await pdf.embedJpg(data) : await pdf.embedPng(data);
+    const { pageWidth, pageHeight, ...position } = imageLayout(image.width, image.height, options);
+    pdf.addPage([pageWidth, pageHeight]).drawImage(image, position);
+    await image.embed();
+    progress(Math.round((i + 1) / inputs.length * 90));
+  }
+  return pdf.save();
+}
 
 export function parsePages(value, count) {
   if (!Number.isInteger(count) || count < 1) throw new Error('PDF không có trang hợp lệ.');

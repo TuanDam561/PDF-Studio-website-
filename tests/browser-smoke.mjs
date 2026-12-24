@@ -71,7 +71,7 @@ try {
   }
   if (!process.env.PDF_TOOL_ENCRYPT_ONLY) {
   await route();
-  assert.equal(await page.locator('.tool-card').count(), 10);
+  assert.equal(await page.locator('.tool-card').count(), 12);
   await page.screenshot({ path: join(results, 'home-desktop.png'), fullPage: true });
   await page.getByRole('textbox', { name: 'Tìm công cụ' }).fill('watermark');
   assert.equal(await page.locator('.tool-card').count(), 1);
@@ -90,6 +90,98 @@ try {
   const merged = await PDFDocument.load(await download('merged.pdf'));
   assert.deepEqual(merged.getPages().map(p => p.getWidth()), [300,400,500,600,700]);
   console.log('PASS: merge worker, downloadable PDF and page order');
+
+  await route();
+  await page.getByRole('button', { name: 'Chuyển đổi', exact: true }).click();
+  await page.locator('.tool-card').filter({ hasText: 'Ảnh sang PDF' }).click();
+  const pictures = await page.evaluate(() => [
+    ['red.png', 'image/png', 240, 120, 'red'],
+    ['green.jpg', 'image/jpeg', 120, 240, 'lime'],
+    ['blue.webp', 'image/webp', 160, 160, 'blue'],
+  ].map(([name, mimeType, w, h, color]) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = color; ctx.fillRect(0, 0, w, h);
+    return { name, mimeType, base64: canvas.toDataURL(mimeType).split(',')[1] };
+  }));
+  await input().setInputFiles(pictures.map(({ name, mimeType, base64 }) => ({ name, mimeType, buffer: Buffer.from(base64, 'base64') })));
+  await page.locator('.image-pdf-thumb img').nth(2).waitFor();
+  await input().setInputFiles({ name: 'fake.png', mimeType: 'image/png', buffer: Buffer.from('not an image') });
+  await page.getByRole('alert').filter({ hasText: 'không phải ảnh' }).waitFor();
+  assert.equal(await page.locator('.image-pdf-row').count(), 3);
+  await page.getByLabel('Đóng thông báo').click();
+  await page.getByLabel('Đưa green.jpg lên trước').click();
+  await page.getByLabel('Lề mỗi cạnh').selectOption('10');
+  await page.screenshot({ path: join(results, 'images-to-pdf.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Tạo PDF', exact: true }).click();
+  const photos = await download('images.pdf');
+  assert.ok(await page.locator('.result-file a').evaluate(link => link.getBoundingClientRect().bottom <= innerHeight + 1));
+  const imageDoc = await PDFDocument.load(photos);
+  assert.deepEqual(imageDoc.getPages().map(p => [Math.round(p.getWidth()), Math.round(p.getHeight())]), [[595,842],[842,595],[595,842]]);
+  await page.getByRole('button', { name: 'Xem kết quả', exact: true }).click();
+  await page.locator('.result-panel .page-canvas.ready').first().waitFor();
+  await page.getByLabel('Khổ giấy').selectOption('image');
+  await page.getByLabel('Lề mỗi cạnh').selectOption('0');
+  assert.equal(await page.locator('.result-panel').count(), 0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.screenshot({ path: join(results, 'images-mobile.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Tạo PDF', exact: true }).click();
+  const fitted = await PDFDocument.load(await download('fitted.pdf'));
+  assert.deepEqual(fitted.getPages().map(p => [p.getWidth(), p.getHeight()]), [[90,180],[180,90],[120,120]]);
+  await route('pdf-to-images');
+  await input().setInputFiles({ name: 'hình.pdf', mimeType: 'application/pdf', buffer: photos });
+  await page.locator('.pdf-reader .page-canvas.ready').first().waitFor();
+  await page.getByLabel('Độ phân giải').selectOption('72');
+  const exportPages = page.getByLabel(/^Trang cần xuất/);
+  const exportButton = page.getByRole('button', { name: 'Xuất ảnh', exact: true });
+  await exportPages.fill('9');
+  await exportButton.click();
+  await page.getByRole('alert').filter({ hasText: 'Chọn trang từ 1' }).waitFor();
+  await exportPages.fill('1');
+  await exportButton.click();
+  const jpg = await download('photo.jpg');
+  assert.deepEqual([...jpg.subarray(0, 2)], [255,216]);
+  await page.getByRole('button', { name: 'Xem kết quả', exact: true }).click();
+  await page.locator('.result-image').waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  await page.getByRole('button', { name: 'PNG', exact: true }).click();
+  await exportPages.fill('3, 1-2');
+  await page.screenshot({ path: join(results, 'pdf-to-images.png'), fullPage: true });
+  await exportButton.click();
+  const archive = unzipSync(await download('photos.zip'));
+  assert.deepEqual(Object.keys(archive), ['hình-trang-003.png', 'hình-trang-001.png', 'hình-trang-002.png']);
+  for (const [i, bytes] of Object.values(archive).entries()) {
+    const result = await page.evaluate(async data => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))]));
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width; canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      const pixel = (x,y) => [...ctx.getImageData(x, y, 1, 1).data].slice(0,3);
+      return { center: pixel(canvas.width/2,canvas.height/2), corner: pixel(2,2), size: [canvas.width,canvas.height] };
+    }, Buffer.from(bytes).toString('base64'));
+    assert.deepEqual(result.size, i === 2 ? [842,596] : [596,842]);
+    assert.deepEqual(result.corner, [255,255,255]);
+    assert.ok(result.center[2-i] > 245 && result.center.filter(v => v < 10).length === 2);
+  }
+  await page.getByLabel('Bỏ hình.pdf').click();
+  await input().setInputFiles(a);
+  await page.locator('.file-row').waitFor();
+  await exportButton.click();
+  const rotated = unzipSync(await download('rotated.zip'));
+  assert.equal(Object.keys(rotated).length, 3);
+  const firstPng = Buffer.from(Object.values(rotated)[0]);
+  assert.deepEqual([firstPng.readUInt32BE(16),firstPng.readUInt32BE(20)], [600,300]);
+  await page.getByLabel('Độ phân giải').selectOption('300');
+  await exportButton.click();
+  await page.getByRole('button', { name: 'Hủy tác vụ', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: 'Đã hủy tác vụ' }).waitFor();
+  assert.equal(await page.locator('.result-panel').count(), 0);
+  assert.equal(await page.locator('.file-row').count(), 1);
+  console.log('PASS: PNG, JPEG, WebP to reordered PDF, A4 margins, fit, direct JPG, PNG ZIP, page ranges, colors, rotation and mobile layout');
 
   await route('split'); await input().setInputFiles(a); await page.locator('.file-row').waitFor();
   await page.getByLabel(/^Trang cần lấy/).fill('3, 1');

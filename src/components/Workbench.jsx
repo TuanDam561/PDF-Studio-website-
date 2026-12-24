@@ -8,29 +8,36 @@ import { WorkerTask } from '../lib/worker-task';
 import { watermarkAssets } from '../lib/watermark-assets';
 import { decryptPdf } from '../lib/decrypt-pdf';
 import PasswordDialog from './PasswordDialog';
+import { readImage, imagesToPdf, pdfToImages } from '../lib/image-conversion';
+import { ExportSettings, ImageThumbnail, PaperSettings } from './ImageConversion';
 
 export function Dropzone({ onFiles, multiple = false, image = false, compact = false, disabled = false }) {
+  const photos = image && multiple;
   const [drag, setDrag] = useState(false);
   const input = useRef(null);
   return <div className={`dropzone ${drag ? 'dragging' : ''} ${compact ? 'compact' : ''}`} onDragOver={e => { e.preventDefault(); if (!disabled) setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); if (!disabled) onFiles([...e.dataTransfer.files]); }}>
-    <input ref={input} className="visually-hidden" type="file" accept={image ? 'image/png,image/jpeg,image/webp' : '.pdf,application/pdf'} multiple={multiple} onChange={e => { onFiles([...e.target.files]); e.target.value = ''; }} disabled={disabled} aria-label={image ? 'Chọn ảnh chữ ký' : 'Chọn file PDF'} />
-    <div className="upload-icon"><UploadCloud size={30} strokeWidth={1.5} /></div><h2>{compact ? 'Thêm tài liệu vào đây' : image ? 'Thả ảnh chữ ký vào đây' : 'Thả tài liệu của bạn vào đây'}</h2><p>hoặc chọn file từ thiết bị của bạn</p><button className="button primary" onClick={() => input.current?.click()} disabled={disabled}><Plus size={17} />{image ? 'Chọn ảnh' : compact ? 'Thêm PDF' : 'Chọn file PDF'}</button><small>{image ? 'PNG, JPG, WEBP · Tối đa 20 MB' : 'PDF · Tối đa 100 MB/file, 200 MB/lần'}</small>
+    <input ref={input} className="visually-hidden" type="file" accept={image ? 'image/png,image/jpeg,image/webp' : '.pdf,application/pdf'} multiple={multiple} onChange={e => { onFiles([...e.target.files]); e.target.value = ''; }} disabled={disabled} aria-label={photos ? 'Chọn ảnh để tạo PDF' : image ? 'Chọn ảnh chữ ký' : 'Chọn file PDF'} />
+    <div className="upload-icon"><UploadCloud size={30} strokeWidth={1.5} /></div><h2>{photos ? (compact ? 'Thêm ảnh vào đây' : 'Thả ảnh của bạn vào đây') : compact ? 'Thêm tài liệu vào đây' : image ? 'Thả ảnh chữ ký vào đây' : 'Thả tài liệu của bạn vào đây'}</h2><p>hoặc chọn file từ thiết bị của bạn</p><button className="button primary" onClick={() => input.current?.click()} disabled={disabled}><Plus size={17} />{photos && compact ? 'Thêm ảnh' : image ? 'Chọn ảnh' : compact ? 'Thêm PDF' : 'Chọn file PDF'}</button><small>{photos ? 'JPG, PNG, WebP · Tối đa 20 MB/ảnh, 200 MB/lần' : image ? 'PNG, JPG, WEBP · Tối đa 20 MB' : 'PDF · Tối đa 100 MB/file, 200 MB/lần'}</small>
   </div>;
 }
 
-export function DownloadResult({ file, description = 'File đã sẵn sàng. Bản gốc của bạn không thay đổi.' }) {
+export function DownloadResult({ file, showImage = false, description = 'File đã sẵn sàng. Bản gốc của bạn không thay đổi.' }) {
   const [url, setUrl] = useState('');
   const [preview, setPreview] = useState(false);
   useEffect(() => {
     const value = URL.createObjectURL(file); setUrl(value); setPreview(false);
     return () => URL.revokeObjectURL(value);
   }, [file]);
-  return <section className="result-panel" aria-live="polite"><div className="result-heading"><CheckCircle2 size={25} /><div><h3>Xử lý hoàn tất</h3><p>{description}</p></div></div><div className="result-file"><FileText size={21} /><div><strong>{file.name}</strong><small>{formatBytes(file.size)}</small></div><a className="button primary" href={url} download={file.name}><Download size={17} />Tải xuống</a></div>{file.type === 'application/pdf' && <button className="text-button" onClick={() => setPreview(!preview)}><Eye size={16} />{preview ? 'Ẩn xem trước' : 'Xem kết quả'}</button>}{preview && <PdfPreview file={file} />}</section>;
+  return <section className="result-panel" aria-live="polite"><div className="result-heading"><CheckCircle2 size={25} /><div><h3>Xử lý hoàn tất</h3><p>{description}</p></div></div><div className="result-file"><FileText size={21} /><div><strong>{file.name}</strong><small>{formatBytes(file.size)}</small></div><a className="button primary" href={url} download={file.name}><Download size={17} />Tải xuống</a></div>{(file.type === 'application/pdf' || showImage && file.type.startsWith('image/')) && <button className="text-button" onClick={() => setPreview(!preview)}><Eye size={16} />{preview ? 'Ẩn xem trước' : 'Xem kết quả'}</button>}{preview && (file.type === 'application/pdf' ? <PdfPreview file={file} /> : <img className="result-image" src={url} alt="Ảnh kết quả" />)}</section>;
 }
 
-const defaults = { mode: 'range', pages: '', kind: 'text', text: 'BẢN NHÁP', size: 48, opacity: 25, angle: 35, color: '#34745d', imageScale: 35 };
+const defaults = { paper: 'auto', margin: 0, dpi: 150, format: 'jpg', mode: 'range', pages: '', kind: 'text', text: 'BẢN NHÁP', size: 48, opacity: 25, angle: 35, color: '#34745d', imageScale: 35 };
 
 export default function Workbench({ tool }) {
+  const photos = tool.id === 'images-to-pdf';
+  const exportImages = tool.id === 'pdf-to-images';
+  const sortable = photos || tool.id === 'merge';
+  const workbench = useRef(null);
   const [items, setItems] = useState([]);
   const [order, setOrder] = useState([]);
   const [options, setOptions] = useState(defaults);
@@ -53,7 +60,15 @@ export default function Workbench({ tool }) {
   const first = items[0];
   useEffect(() => { alive.current = true; return () => { alive.current = false; controller.current?.abort(); importController.current?.abort(); }; }, []);
   useEffect(() => { setResult(null); setReport(null); }, [items, order, options, image]);
-  const option = (key, value) => setOptions(current => ({ ...current, [key]: value }));
+  useEffect(() => {
+    if (!photos && !exportImages) return;
+    const target = result ? '.result-panel' : error ? '.alert.error' : busy ? '.progress-panel' : null;
+    if (target) workbench.current?.querySelector(target)?.scrollIntoView({ block: 'nearest' });
+  }, [photos, exportImages, result, error, busy]);
+  const option = (key, value) => {
+    if (photos || exportImages) setError('');
+    setOptions(current => ({ ...current, [key]: value }));
+  };
 
   const askPassword = (name, incorrect, signal) => new Promise(resolve => {
     const answer = value => {
@@ -84,6 +99,10 @@ export default function Workbench({ tool }) {
       for (const file of files) {
         abort.signal.throwIfAborted();
         if (!file.size) throw new Error(`“${file.name}” là file rỗng.`);
+        if (photos) {
+          additions.push(await readImage(file));
+          continue;
+        }
         if (file.size > MAX_FILE_SIZE) throw new Error(`“${file.name}” vượt giới hạn 100 MB.`);
         const signature = new TextDecoder('latin1').decode(await file.slice(0, 1024).arrayBuffer());
         if (!signature.includes('%PDF-')) throw new Error(`“${file.name}” không phải file PDF hợp lệ.`);
@@ -132,7 +151,12 @@ export default function Workbench({ tool }) {
     setError(''); setNotice(''); setResult(null); setReport(null); setProgress(0); setBusy(true);
     const abort = new AbortController(); controller.current = abort;
     try {
-      if (tool.id === 'compare') {
+      if (photos || exportImages) {
+        const output = photos
+          ? await imagesToPdf(items, options, abort.signal, setProgress)
+          : await pdfToImages(first, options, abort.signal, setProgress);
+        if (alive.current && !abort.signal.aborted) { setResult(output); setProgress(100); }
+      } else if (tool.id === 'compare') {
         if (items.length !== 2) throw new Error('Chọn đúng 2 file để so sánh.');
         const value = await comparePdfs(items[0].file, items[1].file, setProgress, abort.signal, items.map(item => item.originalFile));
         if (!abort.signal.aborted && alive.current) setReport(value);
@@ -163,26 +187,30 @@ export default function Workbench({ tool }) {
     catch { setError('Không đọc được ảnh dấu chìm.'); }
   };
 
-  return <div className="workbench">
+  return <div className="workbench" ref={workbench}>
     {passwordRequest && <PasswordDialog request={passwordRequest} onAnswer={value => passwordAnswer.current?.(value)} />}
     {error && <div className="alert error" role="alert"><Info size={18} /><span>{error}</span><button aria-label="Đóng thông báo" onClick={() => setError('')}><X size={17} /></button></div>}
     {notice && <div className="alert" role="status">{notice}</div>}
-    {loading && <div className="progress-panel" role="status"><LoaderCircle className="spin" size={22} /><strong>Đang đọc hoặc mở khóa PDF…</strong><button className="button secondary small" onClick={() => importController.current?.abort()}>Hủy thêm file</button></div>}
+    {loading && <div className="progress-panel" role="status"><LoaderCircle className="spin" size={22} /><strong>{photos ? 'Đang đọc ảnh…' : 'Đang đọc hoặc mở khóa PDF…'}</strong><button className="button secondary small" onClick={() => importController.current?.abort()}>Hủy thêm file</button></div>}
     {busy && <div className="progress-panel" role="status"><LoaderCircle className="spin" size={22} /><div><strong>Đang xử lý trên thiết bị… {progress}%</strong><progress value={progress} max="100" /></div><button className="button secondary small" onClick={() => controller.current?.abort()}>Hủy tác vụ</button></div>}
     <fieldset disabled={busy || loading} className="workbench-fields"><div className={`workspace-grid ${tool.id === 'preview' || tool.id === 'compare' ? 'full-width' : ''}`}>
-      <section className="workspace-main panel"><div className="panel-heading"><h2>{tool.id === 'compare' ? 'Hai tài liệu cần đối chiếu' : 'Tài liệu của bạn'}</h2><span>{items.length ? `${items.length} file · ${formatBytes(items.reduce((sum, i) => sum + i.file.size, 0))}` : 'Bắt đầu tại đây'}</span></div>
-        {(!items.length || tool.multiple && (tool.id !== 'compare' || items.length < 2)) && <Dropzone onFiles={addFiles} multiple={tool.multiple} compact={items.length > 0} disabled={busy || loading} />}
-        {!!items.length && <div className="file-list">{items.map((item, i) => <div className="file-row" key={item.id} draggable={tool.id === 'merge' && !busy && !loading} onDragStart={e => { dragged.current = i; e.dataTransfer.setData('text/plain', String(i)); }} onDragEnd={() => { dragged.current = null; }} onDragOver={e => { if (tool.id === 'merge' && dragged.current !== null) e.preventDefault(); }} onDrop={e => { e.preventDefault(); if (tool.id === 'merge' && dragged.current !== null && !busy && !loading) move(dragged.current, i); dragged.current = null; }}>
-          {tool.id === 'merge' && <GripVertical className="grip" size={17} />}<div className="file-symbol"><FileText size={23} /></div><div className="file-info"><strong>{tool.id === 'compare' && <span className="file-letter">{i === 0 ? 'A' : 'B'}</span>}{item.file.name}</strong><small>{item.count} trang <span>·</span> {formatBytes(item.file.size)}</small></div>{tool.id === 'merge' && <><button className="icon-button" disabled={i === 0} onClick={() => move(i, i - 1)} aria-label={`Đưa ${item.file.name} lên trước`}><ArrowUp size={16} /></button><button className="icon-button" disabled={i === items.length - 1} onClick={() => move(i, i + 1)} aria-label={`Đưa ${item.file.name} ra sau`}><ArrowDown size={16} /></button></>}<button className="icon-button danger" onClick={() => setItems(items.filter(v => v.id !== item.id))} aria-label={`Bỏ ${item.file.name}`}><Trash2 size={17} /></button>
+      <section className="workspace-main panel"><div className="panel-heading"><h2>{tool.id === 'compare' ? 'Hai tài liệu cần đối chiếu' : photos ? 'Ảnh của bạn' : 'Tài liệu của bạn'}</h2><span>{items.length ? `${items.length} file · ${formatBytes(items.reduce((sum, i) => sum + i.file.size, 0))}` : 'Bắt đầu tại đây'}</span></div>
+        {(!items.length || tool.multiple && (tool.id !== 'compare' || items.length < 2)) && <Dropzone image={photos} onFiles={addFiles} multiple={tool.multiple} compact={items.length > 0} disabled={busy || loading} />}
+        {!!items.length && <div className="file-list">{items.map((item, i) => <div className={photos ? 'file-row image-pdf-row' : 'file-row'} key={item.id} draggable={sortable && !busy && !loading} onDragStart={e => { dragged.current = i; e.dataTransfer.setData('text/plain', String(i)); }} onDragEnd={() => { dragged.current = null; }} onDragOver={e => { if (sortable && dragged.current !== null) e.preventDefault(); }} onDrop={e => { e.preventDefault(); if (sortable && dragged.current !== null && !busy && !loading) move(dragged.current, i); dragged.current = null; }}>
+          {sortable && <GripVertical className="grip" size={17} />}
+          {photos ? <ImageThumbnail item={item} options={options} position={i + 1} /> : <div className="file-symbol"><FileText size={23} /></div>}
+          <div className="file-info"><strong>{tool.id === 'compare' && <span className="file-letter">{i === 0 ? 'A' : 'B'}</span>}{photos && `${i + 1}. `}{item.file.name}</strong><small>{photos ? `${item.width} × ${item.height} px` : `${item.count} trang`} <span>·</span> {formatBytes(item.file.size)}</small></div>{sortable && <><button className="icon-button" disabled={i === 0} onClick={() => move(i, i - 1)} aria-label={`Đưa ${item.file.name} lên trước`}><ArrowUp size={16} /></button><button className="icon-button" disabled={i === items.length - 1} onClick={() => move(i, i + 1)} aria-label={`Đưa ${item.file.name} ra sau`}><ArrowDown size={16} /></button></>}<button className="icon-button danger" onClick={() => setItems(items.filter(v => v.id !== item.id))} aria-label={`Bỏ ${item.file.name}`}><Trash2 size={17} /></button>
         </div>)}</div>}
         {first && tool.id === 'organize' && <PageOrganizer file={first.file} order={order} setOrder={setOrder} />}
-        {first && tool.id === 'preview' && <PdfPreview file={first.file} />}
+        {first && (tool.id === 'preview' || exportImages) && <PdfPreview file={first.file} />}
         {first && tool.id === 'watermark' && <WatermarkPreview key={first.id} file={first.file} count={first.count} options={options} image={image} paused={busy} />}
         {first && tool.id === 'split' && <><button className="text-button preview-toggle" onClick={() => setPreview(!preview)}><Eye size={16} />{preview ? 'Ẩn tài liệu gốc' : 'Xem tài liệu gốc'}</button>{preview && <PdfPreview file={first.file} />}</>}
         {tool.id === 'compare' && <div className="compare-start"><p>So sánh hình ảnh hiển thị và văn bản theo từng trang. Không OCR ảnh scan, không kiểm tra chữ ký số hay trường dữ liệu ẩn.</p><button className="button primary" disabled={items.length !== 2} onClick={run}><tool.icon size={18} />So sánh PDF</button></div>}
         {!items.length && <div className="empty-help"><ShieldCheck size={16} />Tài liệu không rời khỏi thiết bị của bạn.</div>}
       </section>
       {!['preview', 'compare'].includes(tool.id) && <aside className="settings panel"><h2>Tùy chỉnh</h2>
+        {photos && <PaperSettings options={options} option={option} count={items.length} />}
+        {exportImages && <ExportSettings options={options} option={option} count={first?.count} />}
         {tool.id === 'merge' && <><p>File sẽ được ghép theo thứ tự từ trên xuống dưới.</p><div className="summary-box"><span>Tài liệu đã chọn<strong>{items.length} file</strong></span><span>Tổng số trang<strong>{items.reduce((sum, item) => sum + item.count, 0)} trang</strong></span></div><div className="tip"><GripVertical size={18} /><span>Kéo file hoặc dùng nút lên/xuống để đổi thứ tự.</span></div></>}
         {tool.id === 'split' && <><label className="field-label">Cách tách<select value={options.mode} onChange={e => { option('mode', e.target.value); option('pages', ''); }}><option value="range">Lấy các trang thành một PDF</option><option value="each">Mỗi trang thành một PDF (ZIP)</option><option value="groups">Chia theo nhóm trang (ZIP)</option></select></label>{options.mode !== 'each' && <label className="field-label">{options.mode === 'groups' ? 'Các nhóm trang' : 'Trang cần lấy'}<input value={options.pages} onChange={e => option('pages', e.target.value)} placeholder={options.mode === 'groups' ? '1-3; 4-6; 7,9' : '1-3, 5, 8-10'} /><small>{options.mode === 'groups' ? 'Ngăn cách các file bằng dấu ;. Ví dụ: 1-3; 4-6' : 'Để trống để lấy tất cả. Số trang tính từ 1.'}</small></label>}<div className="tip"><Info size={18} /><span>{options.mode === 'range' ? 'Trang được xuất theo thứ tự bạn nhập. Trang lặp chỉ được lấy một lần.' : 'Các file PDF được gom trong một file ZIP để tải xuống.'}</span></div></>}
         {tool.id === 'organize' && <><p>Chọn trang để xóa, dùng nút xoay hoặc kéo để thay đổi vị trí.</p><div className="summary-box"><span>Trang gốc<strong>{first?.count || 0}</strong></span><span>Trang giữ lại<strong>{order.length}</strong></span></div><div className="tip"><Info size={18} /><span>Đây là chỉnh sửa thứ tự và hướng trang, chưa hỗ trợ sửa chữ có sẵn trong PDF.</span></div></>}
@@ -191,9 +219,11 @@ export default function Workbench({ tool }) {
         <button className="button primary run-button" onClick={run} disabled={!items.length || tool.id === 'merge' && items.length < 2 || tool.id === 'organize' && !order.length}><tool.icon size={18} />{tool.action}</button><p className="settings-footnote"><ShieldCheck size={13} />Giữ nguyên file gốc</p>
       </aside>}
     </div></fieldset>
-    {result && <DownloadResult file={result} />}
+    {result && <DownloadResult file={result} showImage={exportImages} description={exportImages && result.type === 'application/zip' ? 'Mỗi trang là một ảnh trong file ZIP. Tên ảnh có số trang gốc.' : undefined} />}
     {report && <CompareReport report={report} />}
-    <p className="workspace-note"><Info size={15} />Nhận PDF hạn chế quyền và PDF có mật khẩu khi nhập đúng mật khẩu. Bản xuất sau chỉnh sửa không giữ mật khẩu hoặc giới hạn quyền. Việc chỉnh sửa có thể làm mất chữ ký số, bookmark hoặc tính tương tác của biểu mẫu; hãy kiểm tra bản xuất trước khi sử dụng.</p>
+    {photos ? <p className="workspace-note"><Info size={15} />Tối đa 100 ảnh, 16 triệu điểm ảnh mỗi ảnh. File gốc được giữ nguyên.</p>
+      : exportImages ? <p className="workspace-note"><Info size={15} />Ảnh xuất giữ hướng trang của PDF. Mỗi ảnh tối đa 16 triệu điểm ảnh, tổng dung lượng tối đa 200 MB.</p>
+      : <p className="workspace-note"><Info size={15} />Nhận PDF hạn chế quyền và PDF có mật khẩu khi nhập đúng mật khẩu. Bản xuất sau chỉnh sửa không giữ mật khẩu hoặc giới hạn quyền. Việc chỉnh sửa có thể làm mất chữ ký số, bookmark hoặc tính tương tác của biểu mẫu; hãy kiểm tra bản xuất trước khi sử dụng.</p>}
   </div>;
 }
 
